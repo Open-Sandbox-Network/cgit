@@ -83,23 +83,10 @@ int cgit_organization_can_manage(const struct cgit_organization *organization)
 	       cgit_organization_is_owned_by(organization->id, ctx.account.user_id);
 }
 
-int cgit_organization_can_claim_repository(const struct cgit_repo *repo)
+int cgit_organization_can_assign_repository(const struct cgit_repo *repo)
 {
-	char *bracketed_email;
-	int matches;
-
-	if (!cgit_account_signed_in() || repo->hide || repo->ignore)
-		return 0;
-	if (ctx.account.is_site_admin)
-		return 1;
-	if (!repo->owner)
-		return 0;
-	if (!strcasecmp(repo->owner, ctx.account.email))
-		return 1;
-	bracketed_email = fmtalloc("<%s>", ctx.account.email);
-	matches = strcasestr(repo->owner, bracketed_email) != NULL;
-	free(bracketed_email);
-	return matches;
+	return cgit_account_signed_in() && ctx.account.is_site_admin &&
+	       !repo->hide && !repo->ignore;
 }
 
 void cgit_organization_apply_sections(void)

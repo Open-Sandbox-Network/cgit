@@ -16,6 +16,8 @@
 #define SESSION_TOKEN_BYTES 32
 #define SESSION_TOKEN_HEX_LENGTH (SESSION_TOKEN_BYTES * 2)
 #define SESSION_LIFETIME_SECONDS (30 * 24 * 60 * 60)
+#define PASSWORD_HASH_PASSES 2
+#define PASSWORD_HASH_MEMORY_BYTES (19 * 1024 * 1024)
 
 static int sodium_ready(void)
 {
@@ -75,19 +77,27 @@ static char *read_session_cookie(void)
 
 int cgit_account_session_cookie_present(void)
 {
-	return ctx.env.http_cookie && strstr(ctx.env.http_cookie, SESSION_COOKIE_NAME "=");
+	char *token = read_session_cookie();
+	int present = token != NULL;
+
+	free(token);
+	return present;
 }
 
-int cgit_account_is_site_admin_email(const char *email)
+int cgit_account_set_site_admin(const char *email, int is_site_admin)
 {
-	struct string_list_item *item;
+	sqlite3_stmt *statement;
+	int result;
 
-	if (!email)
-		return 0;
-	for_each_string_list_item(item, &ctx.cfg.site_admins)
-		if (!strcasecmp(item->string, email))
-			return 1;
-	return 0;
+	statement = cgit_db_prepare("UPDATE users SET is_site_admin = ?1 WHERE email = ?2");
+	if (!statement)
+		return -1;
+	sqlite3_bind_int(statement, 1, is_site_admin ? 1 : 0);
+	sqlite3_bind_text(statement, 2, email, -1, SQLITE_STATIC);
+	result = cgit_db_step_done(statement);
+	if (result)
+		return -1;
+	return sqlite3_changes(cgit_db()) ? 0 : 1;
 }
 
 void cgit_account_load(void)
@@ -104,7 +114,8 @@ void cgit_account_load(void)
 	free(token);
 
 	statement = cgit_db_prepare(
-		"SELECT sessions.user_id, users.email, sessions.csrf_token"
+		"SELECT sessions.user_id, sessions.csrf_token,"
+		" users.username, users.is_site_admin"
 		" FROM sessions JOIN users ON users.id = sessions.user_id"
 		" WHERE sessions.token_hash = ?1 AND sessions.expires_at > ?2");
 	if (statement) {
@@ -112,9 +123,10 @@ void cgit_account_load(void)
 		sqlite3_bind_int64(statement, 2, time(NULL));
 		if (sqlite3_step(statement) == SQLITE_ROW) {
 			ctx.account.user_id = sqlite3_column_int64(statement, 0);
-			ctx.account.email = xstrdup((const char *)sqlite3_column_text(statement, 1));
-			ctx.account.csrf_token = xstrdup((const char *)sqlite3_column_text(statement, 2));
-			ctx.account.is_site_admin = cgit_account_is_site_admin_email(ctx.account.email);
+			ctx.account.csrf_token = xstrdup((const char *)sqlite3_column_text(statement, 1));
+			ctx.account.username = cgit_account_display_name(
+				ctx.account.user_id, (const char *)sqlite3_column_text(statement, 2));
+			ctx.account.is_site_admin = sqlite3_column_int(statement, 3);
 		}
 		sqlite3_finalize(statement);
 	}
@@ -140,6 +152,23 @@ int cgit_account_email_is_valid(const char *email)
 	return at && at != email && at[1] && !strchr(at + 1, '@');
 }
 
+int cgit_account_username_is_valid(const char *username)
+{
+	size_t length = strlen(username);
+
+	if (length < ACCOUNT_MIN_USERNAME_LENGTH || length > ACCOUNT_MAX_USERNAME_LENGTH)
+		return 0;
+	return strspn(username, "abcdefghijklmnopqrstuvwxyz"
+				"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == length;
+}
+
+char *cgit_account_display_name(sqlite3_int64 user_id, const char *username)
+{
+	if (username && *username)
+		return xstrdup(username);
+	return fmtalloc("member-%lld", (long long)user_id);
+}
+
 char *cgit_account_hash_password(const char *password)
 {
 	char hash[crypto_pwhash_STRBYTES];
@@ -147,8 +176,7 @@ char *cgit_account_hash_password(const char *password)
 	if (!sodium_ready())
 		return NULL;
 	if (crypto_pwhash_str_alg(hash, password, strlen(password),
-				  crypto_pwhash_OPSLIMIT_INTERACTIVE,
-				  crypto_pwhash_MEMLIMIT_INTERACTIVE,
+				  PASSWORD_HASH_PASSES, PASSWORD_HASH_MEMORY_BYTES,
 				  crypto_pwhash_ALG_ARGON2ID13)) {
 		fprintf(stderr, "[cgit] Could not hash password: out of memory\n");
 		return NULL;
@@ -174,11 +202,9 @@ static const char *cookie_path(void)
 
 static char *session_cookie(const char *value, long max_age)
 {
-	int secure = ctx.env.https && !strcmp(ctx.env.https, "on");
-
 	return fmtalloc("%s=%s; Path=%s; Max-Age=%ld; HttpOnly; SameSite=Lax%s",
 			SESSION_COOKIE_NAME, value, cookie_path(), max_age,
-			secure ? "; Secure" : "");
+			ctx.cfg.account_cookie_secure ? "; Secure" : "");
 }
 
 char *cgit_account_start_session(sqlite3_int64 user_id)

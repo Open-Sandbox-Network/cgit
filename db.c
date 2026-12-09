@@ -7,9 +7,7 @@
 #include "cgit.h"
 #include "db.h"
 
-#define SCHEMA_VERSION 1
-
-static const char schema[] =
+static const char initial_schema[] =
 	"CREATE TABLE IF NOT EXISTS users ("
 	" id INTEGER PRIMARY KEY,"
 	" email TEXT NOT NULL UNIQUE COLLATE NOCASE,"
@@ -46,6 +44,25 @@ static const char schema[] =
 	" created_at INTEGER NOT NULL);"
 	"CREATE INDEX IF NOT EXISTS comments_by_repository ON comments(repository_url, id);";
 
+static const char usernames_admins_and_rate_limits[] =
+	"ALTER TABLE users ADD COLUMN username TEXT COLLATE NOCASE;"
+	"ALTER TABLE users ADD COLUMN is_site_admin INTEGER NOT NULL DEFAULT 0;"
+	"CREATE UNIQUE INDEX IF NOT EXISTS users_by_username ON users(username);"
+	"CREATE TABLE IF NOT EXISTS rate_limit_events ("
+	" bucket TEXT NOT NULL,"
+	" occurred_at INTEGER NOT NULL);"
+	"CREATE INDEX IF NOT EXISTS rate_limit_events_by_bucket"
+	" ON rate_limit_events(bucket, occurred_at);"
+	"CREATE INDEX IF NOT EXISTS rate_limit_events_by_time"
+	" ON rate_limit_events(occurred_at);";
+
+static const char *const migrations[] = {
+	initial_schema,
+	usernames_admins_and_rate_limits,
+};
+
+#define SCHEMA_VERSION ((int)ARRAY_SIZE(migrations))
+
 static sqlite3 *connection;
 static int open_failed;
 
@@ -69,20 +86,30 @@ static int read_schema_version(void)
 	return version;
 }
 
+static int open_connection(void);
+
 static int apply_schema(void)
 {
 	char *error = NULL;
+	char *set_version;
+	int version;
 
 	if (read_schema_version() == SCHEMA_VERSION)
 		return 0;
 	if (sqlite3_exec(connection, "BEGIN IMMEDIATE", NULL, NULL, &error) != SQLITE_OK)
 		goto failed;
-	if (read_schema_version() != SCHEMA_VERSION) {
-		if (sqlite3_exec(connection, schema, NULL, NULL, &error) != SQLITE_OK)
+	version = read_schema_version();
+	if (version < 0 || version > SCHEMA_VERSION)
+		goto failed_in_transaction;
+	for (; version < SCHEMA_VERSION; version++)
+		if (sqlite3_exec(connection, migrations[version], NULL, NULL, &error) != SQLITE_OK)
 			goto failed_in_transaction;
-		if (sqlite3_exec(connection, "PRAGMA user_version = 1", NULL, NULL, &error) != SQLITE_OK)
-			goto failed_in_transaction;
+	set_version = fmtalloc("PRAGMA user_version = %d", SCHEMA_VERSION);
+	if (sqlite3_exec(connection, set_version, NULL, NULL, &error) != SQLITE_OK) {
+		free(set_version);
+		goto failed_in_transaction;
 	}
+	free(set_version);
 	if (sqlite3_exec(connection, "COMMIT", NULL, NULL, &error) != SQLITE_OK)
 		goto failed_in_transaction;
 	return 0;
@@ -98,7 +125,7 @@ failed:
 
 sqlite3 *cgit_db(void)
 {
-	char *error = NULL;
+	mode_t previous_umask;
 
 	if (connection || open_failed)
 		return connection;
@@ -108,13 +135,24 @@ sqlite3 *cgit_db(void)
 		fprintf(stderr, "[cgit] account-db is not set in cgitrc\n");
 		return NULL;
 	}
+	previous_umask = umask(077);
+	if (!open_connection())
+		open_failed = 0;
+	umask(previous_umask);
+	return connection;
+}
+
+static int open_connection(void)
+{
+	char *error = NULL;
+
 	if (sqlite3_open_v2(ctx.cfg.account_db, &connection,
 			    SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX,
 			    NULL) != SQLITE_OK) {
 		fprintf(stderr, "[cgit] Could not open account-db: %s\n",
 			connection ? sqlite3_errmsg(connection) : "out of memory");
 		close_connection();
-		return NULL;
+		return -1;
 	}
 	atexit(close_connection);
 	sqlite3_busy_timeout(connection, 5000);
@@ -126,14 +164,13 @@ sqlite3 *cgit_db(void)
 		fprintf(stderr, "[cgit] Could not configure account-db: %s\n", error);
 		sqlite3_free(error);
 		close_connection();
-		return NULL;
+		return -1;
 	}
 	if (apply_schema()) {
 		close_connection();
-		return NULL;
+		return -1;
 	}
-	open_failed = 0;
-	return connection;
+	return 0;
 }
 
 sqlite3_stmt *cgit_db_prepare(const char *sql)

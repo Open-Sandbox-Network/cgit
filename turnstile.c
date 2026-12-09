@@ -7,6 +7,7 @@
 #include "cgit.h"
 #include "turnstile.h"
 #include "html.h"
+#include "ratelimit.h"
 
 #include <curl/curl.h>
 
@@ -112,17 +113,44 @@ static int json_string_equals(const char *value, const char *expected)
 	if (!value || *value != '"')
 		return 0;
 	value++;
-	return !strncmp(value, expected, expected_length) && value[expected_length] == '"';
+	return !strncasecmp(value, expected, expected_length) && value[expected_length] == '"';
+}
+
+static int uses_test_site_key(void)
+{
+	const char *key = ctx.cfg.turnstile_site_key;
+
+	return strlen(key) == 24 && strchr("123", key[0]) && key[1] == 'x' &&
+	       strspn(key + 2, "0") == 20;
+}
+
+static char *request_hostname(void)
+{
+	const char *host = ctx.env.http_host;
+
+	if (!host || !*host)
+		return NULL;
+	if (*host == '[')
+		return xstrndup(host + 1, strcspn(host + 1, "]"));
+	return xstrndup(host, strcspn(host, ":"));
 }
 
 static int response_accepts(const char *json, const char *action)
 {
 	const char *success = find_json_value(json, "success");
-	const char *reported_action = find_json_value(json, "action");
+	char *hostname;
+	int accepted;
 
 	if (!success || strncmp(success, "true", 4))
 		return 0;
-	return !reported_action || json_string_equals(reported_action, action);
+	if (uses_test_site_key())
+		return 1;
+	hostname = request_hostname();
+	accepted = hostname &&
+		   json_string_equals(find_json_value(json, "action"), action) &&
+		   json_string_equals(find_json_value(json, "hostname"), hostname);
+	free(hostname);
+	return accepted;
 }
 
 static int append_field(struct strbuf *body, CURL *curl, const char *name, const char *value)
@@ -161,7 +189,8 @@ int cgit_turnstile_verify(const char *token, const char *action)
 
 	if (append_field(&body, curl, "secret", secret) ||
 	    append_field(&body, curl, "response", token) ||
-	    (ctx.env.remote_addr && append_field(&body, curl, "remoteip", ctx.env.remote_addr)))
+	    (cgit_client_address() &&
+	     append_field(&body, curl, "remoteip", cgit_client_address())))
 		goto done;
 
 	curl_easy_setopt(curl, CURLOPT_URL, SITEVERIFY_URL);

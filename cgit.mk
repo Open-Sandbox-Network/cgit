@@ -82,6 +82,7 @@ CGIT_OBJ_NAMES += form.o
 CGIT_OBJ_NAMES += html.o
 CGIT_OBJ_NAMES += organization.o
 CGIT_OBJ_NAMES += parsing.o
+CGIT_OBJ_NAMES += ratelimit.o
 CGIT_OBJ_NAMES += scan-tree.o
 CGIT_OBJ_NAMES += shared.o
 CGIT_OBJ_NAMES += turnstile.o

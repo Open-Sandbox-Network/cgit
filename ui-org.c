@@ -11,10 +11,12 @@
 #include "form.h"
 #include "html.h"
 #include "organization.h"
+#include "ratelimit.h"
 #include "turnstile.h"
 #include "ui-shared.h"
 
 #define TURNSTILE_ACTION "organization"
+#define ORGANIZATIONS_PER_USER_PER_DAY 10
 
 struct organization_fields {
 	char *slug;
@@ -56,7 +58,8 @@ static void release_organization_fields(struct organization_fields *values)
 
 static const char *name_and_description_error(const char *name, const char *description)
 {
-	if (!*name || strlen(name) > ORGANIZATION_MAX_NAME_LENGTH || !cgit_form_is_single_line(name))
+	if (!*name || strlen(name) > ORGANIZATION_MAX_NAME_LENGTH ||
+	    !cgit_form_is_plain_single_line(name))
 		return "Enter a name of up to 100 characters on one line.";
 	if (strlen(description) > ORGANIZATION_MAX_DESCRIPTION_LENGTH)
 		return "Keep the description to 500 characters or fewer.";
@@ -72,21 +75,50 @@ static void print_description(const char *description)
 	html("</p>\n");
 }
 
+static void load_visible_repository_counts(struct string_list *counts)
+{
+	struct string_list_item *item;
+	struct cgit_repo *repo;
+	sqlite3_stmt *statement;
+
+	string_list_init_dup(counts);
+	statement = cgit_db_prepare(
+		"SELECT organization_id, repository_url FROM organization_repositories");
+	if (!statement)
+		return;
+	while (sqlite3_step(statement) == SQLITE_ROW) {
+		repo = cgit_get_repoinfo((const char *)sqlite3_column_text(statement, 1));
+		if (!repo || repo->hide)
+			continue;
+		item = string_list_insert(counts, fmt("%lld",
+				(long long)sqlite3_column_int64(statement, 0)));
+		item->util = (void *)((intptr_t)item->util + 1);
+	}
+	sqlite3_finalize(statement);
+}
+
+static int visible_repository_count(struct string_list *counts, sqlite3_int64 organization_id)
+{
+	struct string_list_item *item =
+		string_list_lookup(counts, fmt("%lld", (long long)organization_id));
+
+	return item ? (int)(intptr_t)item->util : 0;
+}
+
 static void print_organization_list(void)
 {
+	struct string_list counts;
 	sqlite3_stmt *statement;
 	int rows = 0;
 
 	statement = cgit_db_prepare(
-		"SELECT organizations.slug, organizations.name, organizations.description,"
-		" COUNT(organization_repositories.repository_url)"
-		" FROM organizations LEFT JOIN organization_repositories"
-		" ON organization_repositories.organization_id = organizations.id"
-		" GROUP BY organizations.id ORDER BY organizations.name COLLATE NOCASE");
+		"SELECT slug, name, description, id FROM organizations"
+		" ORDER BY name COLLATE NOCASE");
 	if (!statement) {
 		cgit_print_error("Could not load organizations. Try again later.");
 		return;
 	}
+	load_visible_repository_counts(&counts);
 	while (sqlite3_step(statement) == SQLITE_ROW) {
 		if (!rows++)
 			html("<table summary='organization list' class='list nowrap'>"
@@ -100,9 +132,11 @@ static void print_organization_list(void)
 		if (html_ntxt((const char *)sqlite3_column_text(statement, 2),
 			      ctx.cfg.max_repodesc_len) < 0)
 			html("...");
-		htmlf("</td><td>%d</td></tr>\n", sqlite3_column_int(statement, 3));
+		htmlf("</td><td>%d</td></tr>\n",
+		      visible_repository_count(&counts, sqlite3_column_int64(statement, 3)));
 	}
 	sqlite3_finalize(statement);
+	string_list_clear(&counts, 0);
 	if (rows)
 		html("</table>\n");
 	else
@@ -152,17 +186,23 @@ static void print_organizations_page(struct outcome outcome,
 static struct outcome create_organization(const struct organization_fields *values,
 					  char **created_slug)
 {
+	char rate_limit_bucket[64];
 	sqlite3_stmt *statement;
 	sqlite3_int64 organization_id;
 	const char *error;
 	int result;
 
+	xsnprintf(rate_limit_bucket, sizeof(rate_limit_bucket), "organization-user:%lld",
+		  (long long)ctx.account.user_id);
 	if (!cgit_organization_slug_is_valid(values->slug))
 		return failed(400, "Use up to 39 lowercase letters, digits or hyphens for the "
 				   "short name, starting with a letter or digit.");
 	error = name_and_description_error(values->name, values->description);
 	if (error)
 		return failed(400, error);
+	if (cgit_rate_limit_reached(rate_limit_bucket, ORGANIZATIONS_PER_USER_PER_DAY,
+				    RATE_LIMIT_MAX_WINDOW_SECONDS))
+		return failed(429, "You have created many organizations today. Try again tomorrow.");
 
 	if (cgit_db_begin())
 		return failed(503, "Could not create the organization. Try again later.");
@@ -189,7 +229,10 @@ static struct outcome create_organization(const struct organization_fields *valu
 		sqlite3_bind_int64(statement, 1, organization_id);
 		sqlite3_bind_int64(statement, 2, ctx.account.user_id);
 	}
-	if (cgit_db_step_done(statement) || cgit_db_commit()) {
+	result = cgit_db_step_done(statement);
+	if (!result)
+		cgit_rate_limit_record(rate_limit_bucket);
+	if (result || cgit_db_commit()) {
 		cgit_db_rollback();
 		return failed(503, "Could not create the organization. Try again later.");
 	}
@@ -269,11 +312,15 @@ static void print_repository_options(void)
 	struct cgit_repo *repo;
 	int i, options = 0;
 
+	if (!ctx.account.is_site_admin) {
+		html("<p class='muted'>A site admin can add repositories.</p>\n");
+		return;
+	}
 	load_assigned_repositories(&assigned);
 	for (i = 0; i < cgit_repolist.count; i++) {
 		repo = &cgit_repolist.repos[i];
 		if (string_list_has_string(&assigned, repo->url) ||
-		    !cgit_organization_can_claim_repository(repo))
+		    !cgit_organization_can_assign_repository(repo))
 			continue;
 		if (!options++)
 			html("<label>Add a repository<select name='add-repository'>"
@@ -283,7 +330,7 @@ static void print_repository_options(void)
 	if (options)
 		html("</select></label>\n");
 	else
-		html("<p class='muted'>No repositories you own are available to add.</p>\n");
+		html("<p class='muted'>Every repository already belongs to an organization.</p>\n");
 	string_list_clear(&assigned, 0);
 }
 
@@ -374,25 +421,30 @@ static void print_owners_form(const struct cgit_organization *organization)
 	cgit_form_open(location, "stacked-form");
 	html_hidden("action", "owners");
 	statement = cgit_db_prepare(
-		"SELECT users.id, users.email FROM organization_owners"
+		"SELECT users.id, users.username FROM organization_owners"
 		" JOIN users ON users.id = organization_owners.user_id"
-		" WHERE organization_owners.organization_id = ?1 ORDER BY users.email");
+		" WHERE organization_owners.organization_id = ?1"
+		" ORDER BY users.username COLLATE NOCASE");
 	if (statement) {
 		sqlite3_bind_int64(statement, 1, organization->id);
 		html("<ul class='owner-list'>\n");
 		while (sqlite3_step(statement) == SQLITE_ROW) {
+			sqlite3_int64 owner_id = sqlite3_column_int64(statement, 0);
+			char *owner_name = cgit_account_display_name(
+				owner_id, (const char *)sqlite3_column_text(statement, 1));
+
 			html("<li><label><input type='checkbox' name='");
-			html_attr(fmt("remove-owner:%lld",
-				      (long long)sqlite3_column_int64(statement, 0)));
+			html_attr(fmt("remove-owner:%lld", (long long)owner_id));
 			html("' value='1'/> Remove</label> ");
-			html_txt((const char *)sqlite3_column_text(statement, 1));
+			html_txt(owner_name);
 			html("</li>\n");
+			free(owner_name);
 		}
 		html("</ul>\n");
 		sqlite3_finalize(statement);
 	}
-	cgit_form_print_input("Add an owner by email", "add-owner", "email", NULL,
-			      ACCOUNT_MAX_EMAIL_LENGTH, "off", 0);
+	cgit_form_print_input("Add an owner by username", "add-owner", "text", NULL,
+			      ACCOUNT_MAX_USERNAME_LENGTH, "off", 0);
 	cgit_form_print_submit("Update owners", TURNSTILE_ACTION);
 	html("</form>\n");
 	free(location);
@@ -495,14 +547,14 @@ static int remove_listed(const struct string_list *fields, const char *prefix,
 	return 0;
 }
 
-static int find_user_id(const char *email, sqlite3_int64 *user_id)
+static int find_user_id(const char *username, sqlite3_int64 *user_id)
 {
-	sqlite3_stmt *statement = cgit_db_prepare("SELECT id FROM users WHERE email = ?1");
+	sqlite3_stmt *statement = cgit_db_prepare("SELECT id FROM users WHERE username = ?1");
 	int found = 0;
 
 	if (!statement)
 		return -1;
-	sqlite3_bind_text(statement, 1, email, -1, SQLITE_STATIC);
+	sqlite3_bind_text(statement, 1, username, -1, SQLITE_STATIC);
 	if (sqlite3_step(statement) == SQLITE_ROW) {
 		*user_id = sqlite3_column_int64(statement, 0);
 		found = 1;
@@ -532,24 +584,21 @@ static struct outcome update_owners(const struct cgit_organization *organization
 	static const struct outcome unavailable = {
 		503, "Could not update the owners. Try again later."
 	};
-	char *new_owner_email = cgit_form_trimmed(fields, "add-owner");
+	char *new_owner_name = cgit_form_trimmed(fields, "add-owner");
 	sqlite3_int64 new_owner_id = 0;
 	sqlite3_stmt *statement;
 	struct outcome outcome = succeeded;
 	int found, owners;
 
-	if (*new_owner_email) {
-		if (!cgit_account_email_is_valid(new_owner_email)) {
-			outcome = failed(400, "Enter a valid email address for the new owner.");
-			goto done;
-		}
-		found = find_user_id(new_owner_email, &new_owner_id);
+	if (*new_owner_name) {
+		found = cgit_account_username_is_valid(new_owner_name) ?
+			find_user_id(new_owner_name, &new_owner_id) : 0;
 		if (found < 0) {
 			outcome = unavailable;
 			goto done;
 		}
 		if (!found) {
-			outcome = failed(400, "No account uses that email address.");
+			outcome = failed(400, "No member has that username.");
 			goto done;
 		}
 	}
@@ -589,7 +638,7 @@ rollback:
 	cgit_db_rollback();
 	outcome = unavailable;
 done:
-	free(new_owner_email);
+	free(new_owner_name);
 	return outcome;
 }
 
@@ -606,7 +655,7 @@ static struct outcome update_repositories(const struct cgit_organization *organi
 
 	if (added_url && *added_url) {
 		added = cgit_get_repoinfo(added_url);
-		if (!added || !cgit_organization_can_claim_repository(added))
+		if (!added || !cgit_organization_can_assign_repository(added))
 			return failed(403, "You cannot add that repository.");
 	}
 	if (cgit_db_begin())

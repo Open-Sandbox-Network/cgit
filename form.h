@@ -11,7 +11,7 @@ extern void cgit_form_clear(struct string_list *fields);
 extern int cgit_form_passes_turnstile(const struct string_list *fields, const char *action);
 extern int cgit_form_passes_csrf(const struct string_list *fields);
 extern char *cgit_form_trimmed(const struct string_list *fields, const char *name);
-extern int cgit_form_is_single_line(const char *text);
+extern int cgit_form_is_plain_single_line(const char *text);
 
 extern void cgit_form_open(const char *location, const char *class);
 extern void cgit_form_print_input(const char *label, const char *name, const char *type,

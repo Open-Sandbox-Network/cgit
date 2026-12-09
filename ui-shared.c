@@ -799,6 +799,10 @@ void cgit_print_http_headers(void)
 	}
 	if (!ctx.env.authenticated || ctx.page.personalised)
 		html("Cache-Control: no-cache, no-store\n");
+	if (ctx.page.personalised) {
+		html("Content-Security-Policy: frame-ancestors 'none'\n");
+		html("X-Frame-Options: DENY\n");
+	}
 	htmlf("Last-Modified: %s\n", http_date(ctx.page.modified));
 	htmlf("Expires: %s\n", http_date(ctx.page.expires));
 	if (ctx.page.etag)
@@ -1141,8 +1145,8 @@ static void print_account_bar(void)
 		return;
 	html("<div class='account'>");
 	if (cgit_account_signed_in()) {
-		html("<span class='account-email'>");
-		html_txt(ctx.account.email);
+		html("<span class='account-name'>");
+		html_txt(ctx.account.username);
 		html("</span>");
 		location = cgit_site_page_location("signout", NULL);
 		cgit_form_open(location, "account-signout");

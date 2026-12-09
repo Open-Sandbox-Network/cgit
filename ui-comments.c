@@ -1,4 +1,4 @@
-/* ui-comments.c: comments on repositories, open to guests
+/* ui-comments.c: comments on repositories by signed-in members
  *
  * Licensed under GNU General Public License v2
  *   (see COPYING for full license text)
@@ -10,19 +10,15 @@
 #include "db.h"
 #include "form.h"
 #include "html.h"
+#include "ratelimit.h"
 #include "turnstile.h"
 #include "ui-shared.h"
 
 #define COMMENTS_PER_PAGE 50
 #define MAX_COMMENT_CHARACTERS 4000
-#define MAX_AUTHOR_NAME_CHARACTERS 64
+#define COMMENTS_PER_USER_PER_HOUR 20
+#define COMMENT_WINDOW_SECONDS (60 * 60)
 #define TURNSTILE_ACTION "comment"
-#define GUEST_NAME "Anonymous"
-
-struct comment_draft {
-	char *author_name;
-	char *body;
-};
 
 struct outcome {
 	int status;
@@ -45,14 +41,6 @@ static size_t count_characters(const char *text)
 		if (((unsigned char)*text & 0xc0) != 0x80)
 			characters++;
 	return characters;
-}
-
-static char *signed_in_display_name(void)
-{
-	const char *at = strchr(ctx.account.email, '@');
-
-	return xstrndup(ctx.account.email, at ? (size_t)(at - ctx.account.email)
-					      : strlen(ctx.account.email));
 }
 
 static int current_offset(void)
@@ -116,8 +104,12 @@ static void print_comment_list(void)
 	int rows = 0, has_more = 0;
 
 	statement = cgit_db_prepare(
-		"SELECT id, user_id, author_name, body, created_at FROM comments"
-		" WHERE repository_url = ?1 ORDER BY id DESC LIMIT ?2 OFFSET ?3");
+		"SELECT comments.id, comments.user_id,"
+		" COALESCE(users.username, comments.author_name),"
+		" comments.body, comments.created_at"
+		" FROM comments LEFT JOIN users ON users.id = comments.user_id"
+		" WHERE comments.repository_url = ?1"
+		" ORDER BY comments.id DESC LIMIT ?2 OFFSET ?3");
 	if (!statement) {
 		cgit_print_error("Could not load comments. Try again later.");
 		return;
@@ -146,10 +138,16 @@ static void print_comment_list(void)
 	html("</ul>\n");
 }
 
-static void print_comment_form(const struct comment_draft *draft)
+static void print_comment_form(const char *draft_body)
 {
-	char *location, *display_name;
+	char *location;
 
+	if (!cgit_account_signed_in()) {
+		html("<p class='muted'>");
+		cgit_site_page_link("Sign in", "signin", NULL);
+		html(" to comment.</p>\n");
+		return;
+	}
 	if (!cgit_turnstile_configured()) {
 		cgit_form_print_unavailable();
 		return;
@@ -157,25 +155,16 @@ static void print_comment_form(const struct comment_draft *draft)
 	location = cgit_repo_page_location(ctx.repo->url, "comments");
 	cgit_form_open(location, "stacked-form comment-form");
 	html_hidden("action", "post");
-	if (cgit_account_signed_in()) {
-		display_name = signed_in_display_name();
-		html("<p class='muted'>Commenting as ");
-		html_txt(display_name);
-		html("</p>\n");
-		free(display_name);
-	} else {
-		cgit_form_print_input("Name (optional)", "author", "text",
-				      draft ? draft->author_name : NULL,
-				      MAX_AUTHOR_NAME_CHARACTERS, "nickname", 0);
-	}
-	cgit_form_print_textarea("Comment", "body", draft ? draft->body : NULL,
-				 MAX_COMMENT_CHARACTERS, 1);
+	html("<p class='muted'>Commenting as ");
+	html_txt(ctx.account.username);
+	html("</p>\n");
+	cgit_form_print_textarea("Comment", "body", draft_body, MAX_COMMENT_CHARACTERS, 1);
 	cgit_form_print_submit("Post comment", TURNSTILE_ACTION);
 	html("</form>\n");
 	free(location);
 }
 
-static void print_comments_page(struct outcome outcome, const struct comment_draft *draft)
+static void print_comments_page(struct outcome outcome, const char *draft_body)
 {
 	ctx.page.title = fmtalloc("Comments - %s", ctx.repo->name);
 	if (outcome.status)
@@ -188,7 +177,7 @@ static void print_comments_page(struct outcome outcome, const struct comment_dra
 		cgit_print_error("Comments are unavailable right now. Try again later.");
 	} else {
 		if (!current_offset())
-			print_comment_form(draft);
+			print_comment_form(draft_body);
 		print_comment_list();
 	}
 	html("</div>\n");
@@ -200,8 +189,6 @@ static struct outcome delete_comment(const struct string_list *fields)
 	const char *comment = cgit_form_get(fields, "comment");
 	sqlite3_stmt *statement;
 
-	if (!cgit_account_signed_in() || !cgit_form_passes_csrf(fields))
-		return failed(403, "Could not remove the comment. Reload the page and try again.");
 	statement = cgit_db_prepare(
 		"DELETE FROM comments WHERE id = ?1 AND repository_url = ?2"
 		" AND (?3 OR user_id = ?4)");
@@ -218,71 +205,66 @@ static struct outcome delete_comment(const struct string_list *fields)
 	return succeeded;
 }
 
-static struct outcome post_comment(const struct string_list *fields,
-				   const struct comment_draft *draft)
+static struct outcome post_comment(const struct string_list *fields, const char *body)
 {
+	char rate_limit_bucket[64];
 	sqlite3_stmt *statement;
-	char *author_name;
-	struct outcome outcome = succeeded;
 
-	if (cgit_account_signed_in() && !cgit_form_passes_csrf(fields))
-		return failed(403, "Could not post your comment. Reload the page and try again.");
 	if (!cgit_turnstile_configured())
 		return failed(503, "This form is unavailable right now. Try again later.");
 	if (!cgit_form_passes_turnstile(fields, TURNSTILE_ACTION))
 		return failed(403, "Could not confirm that you are human. Try again.");
-	if (!*draft->body)
+	if (!*body)
 		return failed(400, "Write a comment before posting.");
-	if (count_characters(draft->body) > MAX_COMMENT_CHARACTERS)
+	if (count_characters(body) > MAX_COMMENT_CHARACTERS)
 		return failed(400, "Keep your comment to 4000 characters or fewer.");
-
-	if (cgit_account_signed_in()) {
-		author_name = signed_in_display_name();
-	} else {
-		if (count_characters(draft->author_name) > MAX_AUTHOR_NAME_CHARACTERS ||
-		    !cgit_form_is_single_line(draft->author_name))
-			return failed(400, "Enter a name of up to 64 characters on one line.");
-		author_name = xstrdup(*draft->author_name ? draft->author_name : GUEST_NAME);
-	}
+	xsnprintf(rate_limit_bucket, sizeof(rate_limit_bucket), "comment-user:%lld",
+		  (long long)ctx.account.user_id);
+	if (cgit_rate_limit_reached(rate_limit_bucket, COMMENTS_PER_USER_PER_HOUR,
+				    COMMENT_WINDOW_SECONDS))
+		return failed(429, "You are commenting too often. Wait a while and try again.");
 
 	statement = cgit_db_prepare(
 		"INSERT INTO comments (repository_url, user_id, author_name, body, created_at)"
 		" VALUES (?1, ?2, ?3, ?4, ?5)");
 	if (statement) {
 		sqlite3_bind_text(statement, 1, ctx.repo->url, -1, SQLITE_STATIC);
-		if (cgit_account_signed_in())
-			sqlite3_bind_int64(statement, 2, ctx.account.user_id);
-		else
-			sqlite3_bind_null(statement, 2);
-		sqlite3_bind_text(statement, 3, author_name, -1, SQLITE_STATIC);
-		sqlite3_bind_text(statement, 4, draft->body, -1, SQLITE_STATIC);
+		sqlite3_bind_int64(statement, 2, ctx.account.user_id);
+		sqlite3_bind_text(statement, 3, ctx.account.username, -1, SQLITE_STATIC);
+		sqlite3_bind_text(statement, 4, body, -1, SQLITE_STATIC);
 		sqlite3_bind_int64(statement, 5, time(NULL));
 	}
 	if (cgit_db_step_done(statement))
-		outcome = failed(503, "Could not post your comment. Try again later.");
-	free(author_name);
-	return outcome;
+		return failed(503, "Could not post your comment. Try again later.");
+	cgit_rate_limit_record(rate_limit_bucket);
+	return succeeded;
 }
 
 void cgit_print_comments(void)
 {
-	struct comment_draft draft = { NULL, NULL };
 	struct string_list fields;
 	struct outcome outcome;
 	const char *action;
+	char *body = NULL;
 	char *location;
 
 	if (!cgit_request_is_post()) {
 		print_comments_page(succeeded, NULL);
 		return;
 	}
-	if (cgit_form_read(&fields)) {
-		cgit_form_clear(&fields);
-		print_comments_page(failed(400, "Could not read the form. Try again."), NULL);
+	if (!cgit_account_signed_in()) {
+		location = cgit_site_page_location("signin", NULL);
+		cgit_account_redirect(location, NULL);
+		free(location);
 		return;
 	}
-	draft.author_name = cgit_form_trimmed(&fields, "author");
-	draft.body = cgit_form_trimmed(&fields, "body");
+	if (cgit_form_read(&fields) || !cgit_form_passes_csrf(&fields)) {
+		cgit_form_clear(&fields);
+		print_comments_page(failed(403, "Could not save your changes. "
+					   "Reload the page and try again."), NULL);
+		return;
+	}
+	body = cgit_form_trimmed(&fields, "body");
 	action = cgit_form_get(&fields, "action");
 
 	if (!cgit_db())
@@ -290,16 +272,15 @@ void cgit_print_comments(void)
 	else if (action && !strcmp(action, "delete"))
 		outcome = delete_comment(&fields);
 	else
-		outcome = post_comment(&fields, &draft);
+		outcome = post_comment(&fields, body);
 	cgit_form_clear(&fields);
 
 	if (outcome.status) {
-		print_comments_page(outcome, &draft);
+		print_comments_page(outcome, body);
 	} else {
 		location = cgit_repo_page_location(ctx.repo->url, "comments");
 		cgit_account_redirect(location, NULL);
 		free(location);
 	}
-	free(draft.author_name);
-	free(draft.body);
+	free(body);
 }

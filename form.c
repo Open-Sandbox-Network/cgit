@@ -43,6 +43,28 @@ static void collect_field(const char *name, const char *value)
 	item->util = xstrdup(value ? value : "");
 }
 
+static int origin_matches_host(const char *origin)
+{
+	const char *host = ctx.env.http_host;
+	const char *separator = strstr(origin, "://");
+
+	if (!host || !separator)
+		return 0;
+	return !strcasecmp(separator + 3, host);
+}
+
+static int is_same_origin_request(void)
+{
+	const char *fetch_site = getenv("HTTP_SEC_FETCH_SITE");
+	const char *origin = getenv("HTTP_ORIGIN");
+
+	if (fetch_site)
+		return !strcmp(fetch_site, "same-origin") || !strcmp(fetch_site, "none");
+	if (origin)
+		return origin_matches_host(origin);
+	return 1;
+}
+
 int cgit_form_read(struct string_list *fields)
 {
 	size_t expected_length = ctx.env.content_length;
@@ -51,7 +73,8 @@ int cgit_form_read(struct string_list *fields)
 	char *body;
 
 	string_list_init_dup(fields);
-	if (!is_url_encoded() || expected_length > MAX_FORM_BODY_BYTES)
+	if (!is_same_origin_request() || !is_url_encoded() ||
+	    expected_length > MAX_FORM_BODY_BYTES)
 		return -1;
 
 	body = xmalloc(expected_length + 1);
@@ -108,11 +131,57 @@ char *cgit_form_trimmed(const struct string_list *fields, const char *name)
 	return strbuf_detach(&value, NULL);
 }
 
-int cgit_form_is_single_line(const char *text)
+static int is_invisible_code_point(unsigned int code_point)
 {
-	for (; *text; text++)
-		if ((unsigned char)*text < ' ' || *text == 0x7f)
+	return code_point == 0xad || code_point == 0x61c || code_point == 0x180e ||
+	       (code_point >= 0x200b && code_point <= 0x200f) ||
+	       (code_point >= 0x2028 && code_point <= 0x202e) ||
+	       (code_point >= 0x2060 && code_point <= 0x206f) ||
+	       code_point == 0xfeff ||
+	       (code_point >= 0xfff9 && code_point <= 0xfffb);
+}
+
+static int decode_utf8(const unsigned char **cursor, unsigned int *code_point)
+{
+	const unsigned char *bytes = *cursor;
+	int continuation_bytes, i;
+
+	if (bytes[0] < 0x80) {
+		*code_point = bytes[0];
+		continuation_bytes = 0;
+	} else if ((bytes[0] & 0xe0) == 0xc0) {
+		*code_point = bytes[0] & 0x1f;
+		continuation_bytes = 1;
+	} else if ((bytes[0] & 0xf0) == 0xe0) {
+		*code_point = bytes[0] & 0x0f;
+		continuation_bytes = 2;
+	} else if ((bytes[0] & 0xf8) == 0xf0) {
+		*code_point = bytes[0] & 0x07;
+		continuation_bytes = 3;
+	} else {
+		return -1;
+	}
+	for (i = 1; i <= continuation_bytes; i++) {
+		if ((bytes[i] & 0xc0) != 0x80)
+			return -1;
+		*code_point = (*code_point << 6) | (bytes[i] & 0x3f);
+	}
+	*cursor = bytes + continuation_bytes + 1;
+	return 0;
+}
+
+int cgit_form_is_plain_single_line(const char *text)
+{
+	const unsigned char *cursor = (const unsigned char *)text;
+	unsigned int code_point;
+
+	while (*cursor) {
+		if (decode_utf8(&cursor, &code_point))
 			return 0;
+		if (code_point < ' ' || (code_point >= 0x7f && code_point < 0xa0) ||
+		    is_invisible_code_point(code_point))
+			return 0;
+	}
 	return 1;
 }
 
@@ -205,6 +274,9 @@ void cgit_form_set_status(int status)
 		break;
 	case 409:
 		ctx.page.statusmsg = "Conflict";
+		break;
+	case 429:
+		ctx.page.statusmsg = "Too Many Requests";
 		break;
 	default:
 		ctx.page.status = 503;

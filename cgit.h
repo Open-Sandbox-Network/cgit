@@ -278,9 +278,10 @@ struct cgit_config {
 	struct cgit_filter *owner_filter;
 	struct cgit_filter *auth_filter;
 	char *account_db;
+	int account_cookie_secure;
+	char *client_address_header;
 	char *turnstile_site_key;
 	char *turnstile_secret_file;
-	struct string_list site_admins;
 };
 
 struct cgit_page {
@@ -318,7 +319,7 @@ struct cgit_environment {
 
 struct cgit_account {
 	sqlite3_int64 user_id;
-	char *email;
+	char *username;
 	char *csrf_token;
 	int is_site_admin;
 };
