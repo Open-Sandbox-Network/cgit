@@ -182,6 +182,11 @@ static void signout_fn(void)
 	cgit_print_signout();
 }
 
+static void account_fn(void)
+{
+	cgit_print_account();
+}
+
 static void orgs_fn(void)
 {
 	cgit_print_organizations();
@@ -229,6 +234,7 @@ struct cgit_cmd *cgit_get_cmd(void)
 		def_cmd(signin, 0, 0, 0),
 		def_cmd(register, 0, 0, 0),
 		def_cmd(signout, 0, 0, 0),
+		def_cmd(account, 0, 0, 0),
 		def_cmd(orgs, 0, 0, 0),
 		def_cmd(org, 0, 0, 0),
 		def_cmd(comments, 1, 0, 0),

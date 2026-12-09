@@ -192,8 +192,8 @@ static struct outcome create_organization(const struct organization_fields *valu
 	const char *error;
 	int result;
 
-	xsnprintf(rate_limit_bucket, sizeof(rate_limit_bucket), "organization-user:%lld",
-		  (long long)ctx.account.user_id);
+	xsnprintf(rate_limit_bucket, sizeof(rate_limit_bucket),
+		  RATE_LIMIT_ORGANIZATION_USER_BUCKET, (long long)ctx.account.user_id);
 	if (!cgit_organization_slug_is_valid(values->slug))
 		return failed(400, "Use up to 39 lowercase letters, digits or hyphens for the "
 				   "short name, starting with a letter or digit.");

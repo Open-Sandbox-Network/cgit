@@ -732,7 +732,7 @@ static inline void authenticate_cookie(void)
 static int is_personalised_page(void)
 {
 	static const char *const pages[] = {
-		"signin", "register", "signout", "orgs", "org", "comments",
+		"signin", "register", "signout", "account", "orgs", "org", "comments",
 	};
 	size_t i;
 

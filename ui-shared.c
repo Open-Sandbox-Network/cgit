@@ -1145,9 +1145,8 @@ static void print_account_bar(void)
 		return;
 	html("<div class='account'>");
 	if (cgit_account_signed_in()) {
-		html("<span class='account-name'>");
-		html_txt(ctx.account.username);
-		html("</span>");
+		site_link("account", ctx.account.username, NULL, hc("account"),
+			  NULL, NULL, 0, 1);
 		location = cgit_site_page_location("signout", NULL);
 		cgit_form_open(location, "account-signout");
 		html("<button type='submit'>Sign out</button></form>");

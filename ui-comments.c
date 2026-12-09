@@ -218,7 +218,7 @@ static struct outcome post_comment(const struct string_list *fields, const char 
 		return failed(400, "Write a comment before posting.");
 	if (count_characters(body) > MAX_COMMENT_CHARACTERS)
 		return failed(400, "Keep your comment to 4000 characters or fewer.");
-	xsnprintf(rate_limit_bucket, sizeof(rate_limit_bucket), "comment-user:%lld",
+	xsnprintf(rate_limit_bucket, sizeof(rate_limit_bucket), RATE_LIMIT_COMMENT_USER_BUCKET,
 		  (long long)ctx.account.user_id);
 	if (cgit_rate_limit_reached(rate_limit_bucket, COMMENTS_PER_USER_PER_HOUR,
 				    COMMENT_WINDOW_SECONDS))

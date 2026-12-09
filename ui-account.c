@@ -346,6 +346,182 @@ static void serve_account_page(const struct account_form_copy *copy,
 	free(values.username);
 }
 
+static int load_own_credentials(char **email, char **password_hash)
+{
+	sqlite3_stmt *statement;
+	int found = 0;
+
+	statement = cgit_db_prepare("SELECT email, password_hash FROM users WHERE id = ?1");
+	if (!statement)
+		return -1;
+	sqlite3_bind_int64(statement, 1, ctx.account.user_id);
+	if (sqlite3_step(statement) == SQLITE_ROW) {
+		*email = xstrdup((const char *)sqlite3_column_text(statement, 0));
+		if (password_hash)
+			*password_hash = xstrdup((const char *)sqlite3_column_text(statement, 1));
+		found = 1;
+	}
+	sqlite3_finalize(statement);
+	return found;
+}
+
+static void print_account_settings(int status, const char *error)
+{
+	char *email = NULL;
+	char *location;
+
+	ctx.page.title = "Your account";
+	if (status)
+		cgit_form_set_status(status);
+	cgit_print_layout_start();
+	html("<div class='account-panel'>\n<h2>Your account</h2>\n");
+	if (error)
+		cgit_print_error("%s", error);
+	if (load_own_credentials(&email, NULL) > 0) {
+		html("<p>");
+		html_txt(ctx.account.username);
+		html(" <span class='muted'>");
+		html_txt(email);
+		html("</span></p>\n");
+	}
+	html("<h3>Delete account</h3>\n"
+	     "<p>This removes your account, your comments and the organizations you own "
+	     "alone. Repositories and their history stay.</p>\n");
+	if (!cgit_turnstile_configured()) {
+		cgit_form_print_unavailable();
+	} else {
+		location = cgit_site_page_location("account", NULL);
+		cgit_form_open(location, "stacked-form danger-zone");
+		cgit_form_print_input("Password", "password", "password", NULL,
+				      ACCOUNT_MAX_PASSWORD_LENGTH, "current-password", 1);
+		cgit_form_print_submit("Delete account", "account");
+		html("</form>\n");
+		free(location);
+	}
+	html("</div>\n");
+	cgit_print_layout_end();
+	free(email);
+}
+
+static int delete_owned_rows(const char *sql)
+{
+	sqlite3_stmt *statement = cgit_db_prepare(sql);
+
+	if (!statement)
+		return -1;
+	sqlite3_bind_int64(statement, 1, ctx.account.user_id);
+	return cgit_db_step_done(statement);
+}
+
+static int delete_rate_limit_bucket(const char *bucket)
+{
+	sqlite3_stmt *statement = cgit_db_prepare("DELETE FROM rate_limit_events WHERE bucket = ?1");
+
+	if (!statement)
+		return -1;
+	sqlite3_bind_text(statement, 1, bucket, -1, SQLITE_STATIC);
+	return cgit_db_step_done(statement);
+}
+
+static int delete_own_account(const char *email)
+{
+	char comment_bucket[64], organization_bucket[64];
+	char *sign_in_bucket = email_bucket(email);
+	long long user_id = ctx.account.user_id;
+	int failed;
+
+	xsnprintf(comment_bucket, sizeof(comment_bucket), RATE_LIMIT_COMMENT_USER_BUCKET, user_id);
+	xsnprintf(organization_bucket, sizeof(organization_bucket),
+		  RATE_LIMIT_ORGANIZATION_USER_BUCKET, user_id);
+
+	if (cgit_db_begin()) {
+		free(sign_in_bucket);
+		return -1;
+	}
+	failed = delete_owned_rows("DELETE FROM comments WHERE user_id = ?1") ||
+		delete_owned_rows("DELETE FROM organizations WHERE id IN ("
+				  " SELECT organization_id FROM organization_owners WHERE user_id = ?1"
+				  " EXCEPT"
+				  " SELECT organization_id FROM organization_owners WHERE user_id != ?1)") ||
+		delete_rate_limit_bucket(comment_bucket) ||
+		delete_rate_limit_bucket(organization_bucket) ||
+		delete_rate_limit_bucket(sign_in_bucket) ||
+		delete_owned_rows("DELETE FROM users WHERE id = ?1") ||
+		cgit_db_commit();
+	if (failed)
+		cgit_db_rollback();
+	free(sign_in_bucket);
+	return failed ? -1 : 0;
+}
+
+static void handle_account_deletion(const struct string_list *fields)
+{
+	const char *password = cgit_form_get(fields, "password");
+	char *email = NULL, *password_hash = NULL, *sign_in_bucket = NULL;
+	char *cookie;
+	int found;
+
+	if (!cgit_form_passes_csrf(fields)) {
+		print_account_settings(403, "Could not delete your account. "
+				       "Reload the page and try again.");
+		return;
+	}
+	if (!cgit_turnstile_configured() || !cgit_form_passes_turnstile(fields, "account")) {
+		print_account_settings(403, "Could not confirm that you are human. Try again.");
+		return;
+	}
+	found = load_own_credentials(&email, &password_hash);
+	if (found <= 0) {
+		print_account_settings(503, "Could not delete your account. Try again later.");
+		goto done;
+	}
+	sign_in_bucket = email_bucket(email);
+	if (cgit_rate_limit_reached(sign_in_bucket, SIGN_IN_FAILURES_PER_EMAIL,
+				    SIGN_IN_WINDOW_SECONDS)) {
+		print_account_settings(429, "Too many attempts. Wait 15 minutes and try again.");
+		goto done;
+	}
+	if (!password_length_is_valid(password, 0) ||
+	    !cgit_account_password_matches(password_hash, password)) {
+		cgit_rate_limit_record(sign_in_bucket);
+		print_account_settings(403, "Your password is incorrect.");
+		goto done;
+	}
+	if (delete_own_account(email)) {
+		print_account_settings(503, "Could not delete your account. Try again later.");
+		goto done;
+	}
+	cookie = cgit_account_end_session();
+	redirect_home(cookie);
+	free(cookie);
+done:
+	free(email);
+	free(password_hash);
+	free(sign_in_bucket);
+}
+
+void cgit_print_account(void)
+{
+	struct string_list fields;
+	char *location;
+
+	if (!cgit_account_signed_in()) {
+		location = cgit_site_page_location("signin", NULL);
+		cgit_account_redirect(location, NULL);
+		free(location);
+		return;
+	}
+	if (!cgit_request_is_post()) {
+		print_account_settings(0, NULL);
+		return;
+	}
+	if (cgit_form_read(&fields))
+		print_account_settings(400, "Could not read the form. Try again.");
+	else
+		handle_account_deletion(&fields);
+	cgit_form_clear(&fields);
+}
+
 void cgit_print_signin(void)
 {
 	serve_account_page(&sign_in_copy, handle_sign_in);
