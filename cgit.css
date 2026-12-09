@@ -31,6 +31,11 @@ div#cgit table#header td.logo {
 	vertical-align: top;
 }
 
+div#cgit table#header td.logo img {
+	width: 64px;
+	height: auto;
+}
+
 div#cgit table#header td.main {
 	font-size: 250%;
 	padding-left: 10px;

@@ -1089,7 +1089,7 @@ static void print_header(void)
 			html_attr(cgit_rooturl());
 		html("'><img src='");
 		html_attr(logo);
-		html("' alt='cgit logo'/></a></td>\n");
+		html("' alt='OpenSBC'/></a></td>\n");
 	}
 
 	html("<td class='main'>");
