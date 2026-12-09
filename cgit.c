@@ -18,6 +18,8 @@
 #include "ui-blob.h"
 #include "ui-summary.h"
 #include "scan-tree.h"
+#include "account.h"
+#include "form.h"
 
 const char *cgit_version = CGIT_VERSION;
 
@@ -307,6 +309,14 @@ static void config_cb(const char *name, const char *value)
 		add_mimetype(arg, value);
 	else if (!strcmp(name, "include"))
 		parse_configfile(expand_macros(value), config_cb);
+	else if (!strcmp(name, "account-db"))
+		ctx.cfg.account_db = strdup_first_line(expand_macros(value));
+	else if (!strcmp(name, "turnstile-site-key"))
+		ctx.cfg.turnstile_site_key = strdup_first_line(value);
+	else if (!strcmp(name, "turnstile-secret-file"))
+		ctx.cfg.turnstile_secret_file = strdup_first_line(expand_macros(value));
+	else if (!strcmp(name, "site-admin"))
+		string_list_append(&ctx.cfg.site_admins, strdup_first_line(value));
 }
 
 static void querystring_cb(const char *name, const char *value)
@@ -364,6 +374,8 @@ static void querystring_cb(const char *name, const char *value)
 		ctx.qry.ignorews = atoi(value);
 	} else if (!strcmp(name, "follow")) {
 		ctx.qry.follow = atoi(value);
+	} else if (!strcmp(name, "org")) {
+		ctx.qry.organization = xstrdup(value);
 	}
 }
 
@@ -426,6 +438,8 @@ static void prepare_context(void)
 	ctx.env.server_port = getenv("SERVER_PORT");
 	ctx.env.http_cookie = getenv("HTTP_COOKIE");
 	ctx.env.http_referer = getenv("HTTP_REFERER");
+	ctx.env.content_type = getenv("CONTENT_TYPE");
+	ctx.env.remote_addr = getenv("REMOTE_ADDR");
 	ctx.env.content_length = getenv("CONTENT_LENGTH") ? strtoul(getenv("CONTENT_LENGTH"), NULL, 10) : 0;
 	ctx.env.authenticated = 0;
 	ctx.page.mimetype = "text/html";
@@ -710,6 +724,33 @@ static inline void authenticate_cookie(void)
 	/* If we've made it this far, we're authenticating the cookie for real, so do that. */
 	open_auth_filter("authenticate-cookie");
 	ctx.env.authenticated = cgit_close_filter(ctx.cfg.auth_filter);
+}
+
+static int is_personalised_page(void)
+{
+	static const char *const pages[] = {
+		"signin", "register", "signout", "orgs", "org", "comments",
+	};
+	size_t i;
+
+	if (!ctx.qry.page)
+		return 0;
+	for (i = 0; i < ARRAY_SIZE(pages); i++)
+		if (!strcmp(ctx.qry.page, pages[i]))
+			return 1;
+	return 0;
+}
+
+static void prepare_account(void)
+{
+	int has_session_cookie = cgit_account_session_cookie_present();
+
+	if (has_session_cookie)
+		cgit_account_load();
+	if (has_session_cookie || cgit_request_is_post() || is_personalised_page()) {
+		ctx.page.personalised = 1;
+		ctx.cfg.cache_size = 0;
+	}
 }
 
 static void process_request(void)
@@ -1100,6 +1141,8 @@ int cmd_main(int argc, const char **argv)
 	 * if the supplied cookie is valid. All cookies are valid if there is no
 	 * auth_filter. If there is an auth_filter, the filter decides. */
 	authenticate_cookie();
+	if (ctx.cfg.account_db)
+		prepare_account();
 
 	ttl = calc_ttl();
 	if (ttl < 0)

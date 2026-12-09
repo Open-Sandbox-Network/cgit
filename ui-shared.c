@@ -13,6 +13,9 @@
 #include "cmd.h"
 #include "html.h"
 #include "version.h"
+#include "url.h"
+#include "account.h"
+#include "form.h"
 
 static const char cgit_doctype[] =
 "<!DOCTYPE html>\n";
@@ -161,6 +164,58 @@ char *cgit_pageurl(const char *reponame, const char *pagename,
 		   const char *query)
 {
 	return cgit_fileurl(reponame, pagename, NULL, query);
+}
+
+static int is_url_path_character(char character)
+{
+	return is_rfc3986_unreserved(character) || character == '/';
+}
+
+char *cgit_site_page_location(const char *page, const char *organization)
+{
+	struct strbuf location = STRBUF_INIT;
+
+	strbuf_addstr(&location, cgit_rooturl());
+	if (page)
+		strbuf_addf(&location, "?p=%s", page);
+	if (organization) {
+		strbuf_addstr(&location, page ? "&org=" : "?org=");
+		strbuf_addstr_urlencode(&location, organization, is_rfc3986_unreserved);
+	}
+	return strbuf_detach(&location, NULL);
+}
+
+void cgit_site_page_link(const char *name, const char *page, const char *organization)
+{
+	char *location = cgit_site_page_location(page, organization);
+
+	html_link_open(location, NULL, NULL);
+	html_txt(name);
+	html_link_close();
+	free(location);
+}
+
+char *cgit_repo_page_location(const char *reponame, const char *pagename)
+{
+	struct strbuf location = STRBUF_INIT;
+	struct strbuf target = STRBUF_INIT;
+	size_t name_length = strlen(reponame);
+
+	strbuf_addstr(&target, reponame);
+	if (!name_length || reponame[name_length - 1] != '/')
+		strbuf_addch(&target, '/');
+	strbuf_addf(&target, "%s/", pagename);
+
+	if (ctx.cfg.virtual_root) {
+		strbuf_addstr(&location, ctx.cfg.virtual_root);
+		strbuf_addstr_urlencode(&location, target.buf, is_url_path_character);
+	} else {
+		strbuf_addstr(&location, ctx.cfg.script_name);
+		strbuf_addstr(&location, "?url=");
+		strbuf_addstr_urlencode(&location, target.buf, is_url_path_character);
+	}
+	strbuf_release(&target);
+	return strbuf_detach(&location, NULL);
 }
 
 const char *cgit_repobasename(const char *reponame)
@@ -742,7 +797,7 @@ void cgit_print_http_headers(void)
 		html_header_arg_in_quotes(ctx.page.filename);
 		html("\"\n");
 	}
-	if (!ctx.env.authenticated)
+	if (!ctx.env.authenticated || ctx.page.personalised)
 		html("Cache-Control: no-cache, no-store\n");
 	htmlf("Last-Modified: %s\n", http_date(ctx.page.modified));
 	htmlf("Expires: %s\n", http_date(ctx.page.expires));
@@ -1078,9 +1133,32 @@ static void print_header(void)
 	html("</td></tr></table>\n");
 }
 
+static void print_account_bar(void)
+{
+	char *location;
+
+	if (!ctx.cfg.account_db)
+		return;
+	html("<div class='account'>");
+	if (cgit_account_signed_in()) {
+		html("<span class='account-email'>");
+		html_txt(ctx.account.email);
+		html("</span>");
+		location = cgit_site_page_location("signout", NULL);
+		cgit_form_open(location, "account-signout");
+		html("<button type='submit'>Sign out</button></form>");
+		free(location);
+	} else {
+		site_link("signin", "Sign in", NULL, hc("signin"), NULL, NULL, 0, 1);
+		site_link("register", "Register", NULL, hc("register"), NULL, NULL, 0, 1);
+	}
+	html("</div>\n");
+}
+
 void cgit_print_pageheader(void)
 {
 	html("<div id='cgit'>");
+	print_account_bar();
 	if (!ctx.env.authenticated || !ctx.cfg.noheader)
 		print_header();
 
@@ -1110,6 +1188,9 @@ void cgit_print_pageheader(void)
 		if (ctx.repo->max_stats)
 			cgit_stats_link("stats", NULL, hc("stats"),
 					ctx.qry.head, ctx.qry.vpath);
+		if (ctx.cfg.account_db)
+			reporevlink("comments", "comments", NULL, hc("comments"),
+				    ctx.qry.head, NULL, NULL);
 		if (ctx.repo->homepage) {
 			html("<a href='");
 			html_attr(ctx.repo->homepage);
@@ -1141,6 +1222,10 @@ void cgit_print_pageheader(void)
 		site_link(NULL, "index", NULL, hc("repolist"), NULL, NULL, 0, 1);
 		if (ctx.cfg.root_readme)
 			site_link("about", "about", NULL, hc("about"),
+				  NULL, NULL, 0, 1);
+		if (ctx.cfg.account_db)
+			site_link("orgs", "organizations", NULL,
+				  hc("org") ? hc("org") : hc("orgs"),
 				  NULL, NULL, 0, 1);
 		html("</td><td class='form'>");
 		html("<form method='get' action='");

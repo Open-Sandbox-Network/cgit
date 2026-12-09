@@ -908,6 +908,134 @@ div#cgit table.ssdiff td.space div {
 	min-height: 3em;
 }
 
+div#cgit div.account {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 1em;
+	font-size: 90%;
+	color: #777;
+}
+
+div#cgit div.account form {
+	display: inline;
+	margin: 0;
+}
+
+div#cgit div.account button {
+	font: inherit;
+	color: blue;
+	background: none;
+	border: none;
+	padding: 0;
+	cursor: pointer;
+}
+
+div#cgit div.account button:hover {
+	text-decoration: underline;
+}
+
+div#cgit .muted {
+	color: #777;
+}
+
+div#cgit div.account-panel,
+div#cgit div.organization,
+div#cgit div.comments {
+	max-width: 40em;
+	margin: 1em 0;
+}
+
+div#cgit form.stacked-form {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.75em;
+	margin: 1em 0;
+}
+
+div#cgit form.stacked-form label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25em;
+	width: 100%;
+}
+
+div#cgit form.stacked-form input[type='text'],
+div#cgit form.stacked-form input[type='email'],
+div#cgit form.stacked-form input[type='password'],
+div#cgit form.stacked-form select,
+div#cgit form.stacked-form textarea {
+	font: inherit;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 30em;
+	padding: 0.3em 0.4em;
+}
+
+div#cgit form.stacked-form textarea {
+	max-width: 40em;
+	resize: vertical;
+}
+
+div#cgit form.stacked-form td.checkbox label,
+div#cgit ul.owner-list label {
+	display: inline-flex;
+	flex-direction: row;
+	gap: 0.3em;
+	width: auto;
+}
+
+div#cgit ul.owner-list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+
+div#cgit form.danger-zone button[type='submit'] {
+	color: #c00;
+}
+
+div#cgit p.organization-description,
+div#cgit div.comment-body {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+div#cgit article.comment {
+	border-top: solid 1px #ccc;
+	padding: 0.75em 0;
+}
+
+div#cgit article.comment header {
+	display: flex;
+	align-items: baseline;
+	gap: 0.5em;
+	margin-bottom: 0.4em;
+}
+
+div#cgit span.comment-guest {
+	color: #777;
+	font-size: 90%;
+}
+
+div#cgit form.comment-delete {
+	margin: 0 0 0 auto;
+}
+
+div#cgit form.comment-delete button {
+	font: inherit;
+	font-size: 90%;
+	color: #777;
+	background: none;
+	border: none;
+	cursor: pointer;
+}
+
+div#cgit form.comment-delete button:hover {
+	color: #c00;
+}
+
 :root { color-scheme: light dark; }
 @media only all and (prefers-color-scheme: dark) {
 	html, div#cgit { color: #eee; background: #171717; }
@@ -1014,4 +1142,10 @@ div#cgit table.ssdiff td.space div {
 	div#cgit table.ssdiff td.head { border-top-color: #555; border-bottom-color: #555; }
 	div#cgit table.ssdiff td.head div.head { color: #eee; }
 	div#cgit table.ssdiff td.foot { border-top-color: #555; }
+	div#cgit div.account { color: #999; }
+	div#cgit div.account button { color: #3af; }
+	div#cgit .muted, div#cgit span.comment-guest { color: #999; }
+	div#cgit article.comment { border-top-color: #444; }
+	div#cgit form.danger-zone button[type='submit'] { color: #f66; }
+	div#cgit form.comment-delete button:hover { color: #f66; }
 }

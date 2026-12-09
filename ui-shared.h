@@ -12,6 +12,9 @@ extern char *cgit_fileurl(const char *reponame, const char *pagename,
 			  const char *filename, const char *query);
 extern char *cgit_pageurl(const char *reponame, const char *pagename,
 			  const char *query);
+extern char *cgit_site_page_location(const char *page, const char *organization);
+extern void cgit_site_page_link(const char *name, const char *page, const char *organization);
+extern char *cgit_repo_page_location(const char *reponame, const char *pagename);
 
 extern void cgit_add_clone_urls(void (*fn)(const char *));
 

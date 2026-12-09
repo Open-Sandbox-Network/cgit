@@ -31,6 +31,8 @@
 #include <xdiff-interface.h>
 #include <xdiff/xdiff.h>
 
+#include <sqlite3.h>
+
 /* Add isgraph(x) to Git's sane ctype support (see git-compat-util.h) */
 #undef isgraph
 #define isgraph(x) (isprint((x)) && !isspace((x)))
@@ -191,6 +193,7 @@ struct cgit_query {
 	int ignorews;
 	int follow;
 	char *vpath;
+	char *organization;
 };
 
 struct cgit_config {
@@ -274,6 +277,10 @@ struct cgit_config {
 	struct cgit_filter *email_filter;
 	struct cgit_filter *owner_filter;
 	struct cgit_filter *auth_filter;
+	char *account_db;
+	char *turnstile_site_key;
+	char *turnstile_secret_file;
+	struct string_list site_admins;
 };
 
 struct cgit_page {
@@ -287,6 +294,7 @@ struct cgit_page {
 	const char *title;
 	int status;
 	const char *statusmsg;
+	int personalised;
 };
 
 struct cgit_environment {
@@ -302,8 +310,17 @@ struct cgit_environment {
 	const char *server_port;
 	const char *http_cookie;
 	const char *http_referer;
+	const char *content_type;
+	const char *remote_addr;
 	unsigned int content_length;
 	int authenticated;
+};
+
+struct cgit_account {
+	sqlite3_int64 user_id;
+	char *email;
+	char *csrf_token;
+	int is_site_admin;
 };
 
 struct cgit_context {
@@ -312,6 +329,7 @@ struct cgit_context {
 	struct cgit_config cfg;
 	struct cgit_repo *repo;
 	struct cgit_page page;
+	struct cgit_account account;
 };
 
 typedef int (*write_archive_fn_t)(const char *, const char *);

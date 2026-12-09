@@ -10,6 +10,7 @@
 #include "ui-repolist.h"
 #include "html.h"
 #include "ui-shared.h"
+#include "organization.h"
 
 static time_t read_agefile(const char *path)
 {
@@ -288,6 +289,7 @@ void cgit_print_repolist(void)
 	cgit_print_docstart();
 	cgit_print_pageheader();
 
+	cgit_organization_apply_sections();
 	if (ctx.qry.sort)
 		sorted = sort_repolist(ctx.qry.sort);
 	else if (ctx.cfg.section_sort)
