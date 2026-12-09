@@ -1,0 +1,9 @@
+.git
+.agents
+git
+cgit
+*.o
+*.d
+VERSION
+CGIT-CFLAGS
+tests/trash*
