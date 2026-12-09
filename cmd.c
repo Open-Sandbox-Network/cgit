@@ -26,6 +26,9 @@
 #include "ui-summary.h"
 #include "ui-tag.h"
 #include "ui-tree.h"
+#include "ui-account.h"
+#include "ui-comments.h"
+#include "ui-org.h"
 
 static void HEAD_fn(void)
 {
@@ -164,6 +167,41 @@ static void tree_fn(void)
 	cgit_print_tree(ctx.qry.oid, ctx.qry.path);
 }
 
+static void signin_fn(void)
+{
+	cgit_print_signin();
+}
+
+static void register_fn(void)
+{
+	cgit_print_register();
+}
+
+static void signout_fn(void)
+{
+	cgit_print_signout();
+}
+
+static void account_fn(void)
+{
+	cgit_print_account();
+}
+
+static void orgs_fn(void)
+{
+	cgit_print_organizations();
+}
+
+static void org_fn(void)
+{
+	cgit_print_organization();
+}
+
+static void comments_fn(void)
+{
+	cgit_print_comments();
+}
+
 #define def_cmd(name, want_repo, want_vpath, is_clone) \
 	{#name, name##_fn, want_repo, want_vpath, is_clone}
 
@@ -192,6 +230,15 @@ struct cgit_cmd *cgit_get_cmd(void)
 		def_cmd(tag, 1, 0, 0),
 		def_cmd(tree, 1, 1, 0),
 	};
+	static struct cgit_cmd account_cmds[] = {
+		def_cmd(signin, 0, 0, 0),
+		def_cmd(register, 0, 0, 0),
+		def_cmd(signout, 0, 0, 0),
+		def_cmd(account, 0, 0, 0),
+		def_cmd(orgs, 0, 0, 0),
+		def_cmd(org, 0, 0, 0),
+		def_cmd(comments, 1, 0, 0),
+	};
 	int i;
 
 	if (ctx.qry.page == NULL) {
@@ -204,5 +251,10 @@ struct cgit_cmd *cgit_get_cmd(void)
 	for (i = 0; i < sizeof(cmds)/sizeof(*cmds); i++)
 		if (!strcmp(ctx.qry.page, cmds[i].name))
 			return &cmds[i];
+	if (!ctx.cfg.account_db)
+		return NULL;
+	for (i = 0; i < sizeof(account_cmds)/sizeof(*account_cmds); i++)
+		if (!strcmp(ctx.qry.page, account_cmds[i].name))
+			return &account_cmds[i];
 	return NULL;
 }

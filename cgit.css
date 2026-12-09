@@ -9,7 +9,7 @@ div#cgit {
 }
 
 div#cgit a {
-	color: blue;
+	color: #0a6bd6;
 	text-decoration: none;
 }
 
@@ -29,6 +29,11 @@ div#cgit table#header {
 div#cgit table#header td.logo {
 	width: 96px;
 	vertical-align: top;
+}
+
+div#cgit table#header td.logo img {
+	width: 64px;
+	height: auto;
 }
 
 div#cgit table#header td.main {
@@ -62,7 +67,7 @@ div#cgit table#header td.sub {
 }
 
 div#cgit table.tabs {
-	border-bottom: solid 3px #ccc;
+	border-bottom: solid 3px #0a6bd6;
 	border-collapse: collapse;
 	margin-top: 2em;
 	margin-bottom: 0px;
@@ -81,8 +86,8 @@ div#cgit table.tabs td a {
 }
 
 div#cgit table.tabs td a.active {
-	color: #000;
-	background-color: #ccc;
+	color: #fff;
+	background-color: #0a6bd6;
 }
 
 div#cgit table.tabs a[href^="http://"]:after, div#cgit table.tabs a[href^="https://"]:after {
@@ -110,7 +115,7 @@ div#cgit div.path {
 	margin: 0px;
 	padding: 5px 2em 2px 2em;
 	color: #000;
-	background-color: #eee;
+	background-color: #edf7ff;
 }
 
 div#cgit div.content {
@@ -143,7 +148,7 @@ div#cgit table.list tr:nth-child(odd) {
 }
 
 div#cgit table.list tr:hover {
-	background: #eee;
+	background: #edf7ff;
 }
 
 div#cgit table.list tr.nohover {
@@ -223,11 +228,11 @@ div#cgit table.list td a {
 
 div#cgit table.list td a.ls-dir {
 	font-weight: bold;
-	color: #00f;
+	color: #0a6bd6;
 }
 
 div#cgit table.list td a:hover {
-	color: #00f;
+	color: #0a6bd6;
 }
 
 div#cgit img {
@@ -512,7 +517,7 @@ div#cgit table.diffstat td.del a {
 }
 
 div#cgit table.diffstat td.upd a {
-	color: blue;
+	color: #0a6bd6;
 }
 
 div#cgit table.diffstat td.graph {
@@ -908,23 +913,151 @@ div#cgit table.ssdiff td.space div {
 	min-height: 3em;
 }
 
+div#cgit div.account {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 1em;
+	font-size: 90%;
+	color: #777;
+}
+
+div#cgit div.account form {
+	display: inline;
+	margin: 0;
+}
+
+div#cgit div.account button {
+	font: inherit;
+	color: #0a6bd6;
+	background: none;
+	border: none;
+	padding: 0;
+	cursor: pointer;
+}
+
+div#cgit div.account button:hover {
+	text-decoration: underline;
+}
+
+div#cgit .muted {
+	color: #777;
+}
+
+div#cgit div.account-panel,
+div#cgit div.organization,
+div#cgit div.comments {
+	max-width: 40em;
+	margin: 1em 0;
+}
+
+div#cgit form.stacked-form {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.75em;
+	margin: 1em 0;
+}
+
+div#cgit form.stacked-form label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25em;
+	width: 100%;
+}
+
+div#cgit form.stacked-form input[type='text'],
+div#cgit form.stacked-form input[type='email'],
+div#cgit form.stacked-form input[type='password'],
+div#cgit form.stacked-form select,
+div#cgit form.stacked-form textarea {
+	font: inherit;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 30em;
+	padding: 0.3em 0.4em;
+}
+
+div#cgit form.stacked-form textarea {
+	max-width: 40em;
+	resize: vertical;
+}
+
+div#cgit form.stacked-form td.checkbox label,
+div#cgit ul.owner-list label {
+	display: inline-flex;
+	flex-direction: row;
+	gap: 0.3em;
+	width: auto;
+}
+
+div#cgit ul.owner-list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+
+div#cgit form.danger-zone button[type='submit'] {
+	color: #c00;
+}
+
+div#cgit p.organization-description,
+div#cgit div.comment-body {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+div#cgit article.comment {
+	border-top: solid 1px #ccc;
+	padding: 0.75em 0;
+}
+
+div#cgit article.comment header {
+	display: flex;
+	align-items: baseline;
+	gap: 0.5em;
+	margin-bottom: 0.4em;
+}
+
+div#cgit span.comment-guest {
+	color: #777;
+	font-size: 90%;
+}
+
+div#cgit form.comment-delete {
+	margin: 0 0 0 auto;
+}
+
+div#cgit form.comment-delete button {
+	font: inherit;
+	font-size: 90%;
+	color: #777;
+	background: none;
+	border: none;
+	cursor: pointer;
+}
+
+div#cgit form.comment-delete button:hover {
+	color: #c00;
+}
+
 :root { color-scheme: light dark; }
 @media only all and (prefers-color-scheme: dark) {
 	html, div#cgit { color: #eee; background: #171717; }
-	div#cgit a { color: #3af; }
-	div#cgit .diffstat-header a { color: #28d; }
+	div#cgit a { color: #4aa8ff; }
+	div#cgit .diffstat-header a { color: #4aa8ff; }
 	div#cgit table#header td.main a { color: #eee; }
 	div#cgit table#header td.sub { color: #999; }
-	div#cgit table.tabs { border-bottom-color: #444; }
+	div#cgit table.tabs { border-bottom-color: #0a6bd6; }
 	div#cgit table.tabs td a { color: #888; }
-	div#cgit table.tabs td a.active { color: #fff; background-color: #444; }
-	div#cgit div.path { color: #eee; background-color: #333; }
+	div#cgit table.tabs td a.active { color: #fff; background-color: #0a6bd6; }
+	div#cgit div.path { color: #eee; background-color: #102f4f; }
 	div#cgit div.content { border-bottom-color: #bbb; }
 	div#cgit table.list tr { background: #171717; }
 	div#cgit table.list tr.logheader { background: #171717; }
 	div#cgit table.list tr:nth-child(even) { background: #171717; }
 	div#cgit table.list tr:nth-child(odd) { background: #1f1f1f; }
-	div#cgit table.list tr:hover { background: #333; }
+	div#cgit table.list tr:hover { background: #102f4f; }
 	div#cgit table.list tr.nohover { background: #171717; }
 	div#cgit table.list tr.nohover:hover { background: #171717; }
 	div#cgit table.list tr.nohover-highlight:hover:nth-child(even) { background: #171717; }
@@ -936,8 +1069,8 @@ div#cgit table.ssdiff td.space div {
 	div#cgit table.list td.commitgraph .column5 { color: #f5f; }
 	div#cgit table.list td.commitgraph .column6 { color: #5ff; }
 	div#cgit table.list td a { color: #eee; }
-	div#cgit table.list td a.ls-dir { color: #28d; }
-	div#cgit table.list td a:hover { color: #3af; }
+	div#cgit table.list td a.ls-dir { color: #4aa8ff; }
+	div#cgit table.list td a:hover { color: #7fc5ff; }
 	div#cgit table#downloads { border-color: #888; }
 	div#cgit table#downloads th { background-color: #333; }
 	div#cgit div#blob { border-color: #eee; }
@@ -960,7 +1093,7 @@ div#cgit table.ssdiff td.space div {
 	div#cgit table.diffstat td span.modechange { color: #c66; }
 	div#cgit table.diffstat td.add a { color: #6c6; }
 	div#cgit table.diffstat td.del a { color: #c66; }
-	div#cgit table.diffstat td.upd a { color: #3af; }
+	div#cgit table.diffstat td.upd a { color: #4aa8ff; }
 	div#cgit table.diffstat td.graph td.add { background-color: #3a3; }
 	div#cgit table.diffstat td.graph td.rem { background-color: #a33; }
 	div#cgit div.diffstat-summary { color: #777; }
@@ -1014,4 +1147,10 @@ div#cgit table.ssdiff td.space div {
 	div#cgit table.ssdiff td.head { border-top-color: #555; border-bottom-color: #555; }
 	div#cgit table.ssdiff td.head div.head { color: #eee; }
 	div#cgit table.ssdiff td.foot { border-top-color: #555; }
+	div#cgit div.account { color: #999; }
+	div#cgit div.account button { color: #4aa8ff; }
+	div#cgit .muted, div#cgit span.comment-guest { color: #999; }
+	div#cgit article.comment { border-top-color: #444; }
+	div#cgit form.danger-zone button[type='submit'] { color: #f66; }
+	div#cgit form.comment-delete button:hover { color: #f66; }
 }

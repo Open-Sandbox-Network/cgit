@@ -16,6 +16,7 @@ mandir = $(prefix)/share/man
 SHA1_HEADER = <openssl/sha.h>
 GIT_VER = 2.54.0
 GIT_URL = https://www.kernel.org/pub/software/scm/git/git-$(GIT_VER).tar.xz
+GIT_SHA256 = f689162364c10de79ef89aa8dbf48731eb057e34edbbd20aca510ce0154681a3
 INSTALL = install
 COPYTREE = cp -r
 MAN5_TXT = $(wildcard *.5.txt)
@@ -90,6 +91,7 @@ install: all
 	$(INSTALL) -m 0644 cgit.js $(DESTDIR)$(CGIT_DATA_PATH)/cgit.js
 	$(INSTALL) -m 0644 cgit.png $(DESTDIR)$(CGIT_DATA_PATH)/cgit.png
 	$(INSTALL) -m 0644 favicon.ico $(DESTDIR)$(CGIT_DATA_PATH)/favicon.ico
+	$(INSTALL) -m 0644 opensbc-icon.svg $(DESTDIR)$(CGIT_DATA_PATH)/opensbc-icon.svg
 	$(INSTALL) -m 0644 robots.txt $(DESTDIR)$(CGIT_DATA_PATH)/robots.txt
 	$(INSTALL) -m 0755 -d $(DESTDIR)$(filterdir)
 	$(COPYTREE) filters/* $(DESTDIR)$(filterdir)
@@ -119,6 +121,7 @@ uninstall:
 	rm -f $(DESTDIR)$(CGIT_DATA_PATH)/cgit.js
 	rm -f $(DESTDIR)$(CGIT_DATA_PATH)/cgit.png
 	rm -f $(DESTDIR)$(CGIT_DATA_PATH)/favicon.ico
+	rm -f $(DESTDIR)$(CGIT_DATA_PATH)/opensbc-icon.svg
 	rm -f $(DESTDIR)$(CGIT_DATA_PATH)/robots.txt
 	$(foreach file,$(patsubst filters/%,%,$(shell find filters/ ! -type d)), \
 		$(call rm_f,$(DESTDIR)$(filterdir)/$(file)))
@@ -167,7 +170,10 @@ clean-doc:
 	$(RM) cgitrc.5 cgitrc.5.html cgitrc.5.pdf cgitrc.5.xml cgitrc.5.fo
 
 get-git:
-	curl -L $(GIT_URL) | tar -xJf - && rm -rf git && mv git-$(GIT_VER) git
+	curl -L -o git-$(GIT_VER).tar.xz $(GIT_URL)
+	echo "$(GIT_SHA256)  git-$(GIT_VER).tar.xz" | sha256sum -c -
+	tar -xJf git-$(GIT_VER).tar.xz && rm -f git-$(GIT_VER).tar.xz
+	rm -rf git && mv git-$(GIT_VER) git
 
 tags:
 	$(QUIET_TAGS)find . -name '*.[ch]' | xargs ctags

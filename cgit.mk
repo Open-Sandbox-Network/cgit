@@ -67,22 +67,35 @@ ifdef HAVE_LINUX_SENDFILE
 	CGIT_CFLAGS += -DHAVE_LINUX_SENDFILE
 endif
 
+ACCOUNT_PKGCONFIG := sqlite3 libsodium libcurl
+CGIT_CFLAGS += $(shell $(PKG_CONFIG) --cflags $(ACCOUNT_PKGCONFIG))
+CGIT_LIBS += $(shell $(PKG_CONFIG) --libs $(ACCOUNT_PKGCONFIG))
+
 CGIT_OBJ_NAMES += cgit.o
+CGIT_OBJ_NAMES += account.o
 CGIT_OBJ_NAMES += cache.o
 CGIT_OBJ_NAMES += cmd.o
 CGIT_OBJ_NAMES += configfile.o
+CGIT_OBJ_NAMES += db.o
 CGIT_OBJ_NAMES += filter.o
+CGIT_OBJ_NAMES += form.o
 CGIT_OBJ_NAMES += html.o
+CGIT_OBJ_NAMES += organization.o
 CGIT_OBJ_NAMES += parsing.o
+CGIT_OBJ_NAMES += ratelimit.o
 CGIT_OBJ_NAMES += scan-tree.o
 CGIT_OBJ_NAMES += shared.o
+CGIT_OBJ_NAMES += turnstile.o
+CGIT_OBJ_NAMES += ui-account.o
 CGIT_OBJ_NAMES += ui-atom.o
 CGIT_OBJ_NAMES += ui-blame.o
 CGIT_OBJ_NAMES += ui-blob.o
 CGIT_OBJ_NAMES += ui-clone.o
+CGIT_OBJ_NAMES += ui-comments.o
 CGIT_OBJ_NAMES += ui-commit.o
 CGIT_OBJ_NAMES += ui-diff.o
 CGIT_OBJ_NAMES += ui-log.o
+CGIT_OBJ_NAMES += ui-org.o
 CGIT_OBJ_NAMES += ui-patch.o
 CGIT_OBJ_NAMES += ui-plain.o
 CGIT_OBJ_NAMES += ui-refs.o

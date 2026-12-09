@@ -18,6 +18,8 @@
 #include "ui-blob.h"
 #include "ui-summary.h"
 #include "scan-tree.h"
+#include "account.h"
+#include "form.h"
 
 const char *cgit_version = CGIT_VERSION;
 
@@ -307,6 +309,16 @@ static void config_cb(const char *name, const char *value)
 		add_mimetype(arg, value);
 	else if (!strcmp(name, "include"))
 		parse_configfile(expand_macros(value), config_cb);
+	else if (!strcmp(name, "account-db"))
+		ctx.cfg.account_db = strdup_first_line(expand_macros(value));
+	else if (!strcmp(name, "turnstile-site-key"))
+		ctx.cfg.turnstile_site_key = strdup_first_line(value);
+	else if (!strcmp(name, "turnstile-secret-file"))
+		ctx.cfg.turnstile_secret_file = strdup_first_line(expand_macros(value));
+	else if (!strcmp(name, "account-cookie-secure"))
+		ctx.cfg.account_cookie_secure = atoi(value);
+	else if (!strcmp(name, "client-address-header"))
+		ctx.cfg.client_address_header = strdup_first_line(value);
 }
 
 static void querystring_cb(const char *name, const char *value)
@@ -364,6 +376,8 @@ static void querystring_cb(const char *name, const char *value)
 		ctx.qry.ignorews = atoi(value);
 	} else if (!strcmp(name, "follow")) {
 		ctx.qry.follow = atoi(value);
+	} else if (!strcmp(name, "org")) {
+		ctx.qry.organization = xstrdup(value);
 	}
 }
 
@@ -384,13 +398,14 @@ static void prepare_context(void)
 	ctx.cfg.case_sensitive_sort = 1;
 	ctx.cfg.branch_sort = 0;
 	ctx.cfg.commit_sort = 0;
-	ctx.cfg.logo = "/cgit.png";
-	ctx.cfg.favicon = "/favicon.ico";
+	ctx.cfg.logo = "/opensbc-icon.svg";
+	ctx.cfg.favicon = "/opensbc-icon.svg";
 	ctx.cfg.local_time = 0;
 	ctx.cfg.enable_http_clone = 1;
 	ctx.cfg.enable_index_owner = 1;
 	ctx.cfg.enable_tree_linenumbers = 1;
 	ctx.cfg.enable_git_config = 0;
+	ctx.cfg.account_cookie_secure = 1;
 	ctx.cfg.max_repo_count = 50;
 	ctx.cfg.max_commit_count = 50;
 	ctx.cfg.max_lock_attempts = 5;
@@ -426,6 +441,8 @@ static void prepare_context(void)
 	ctx.env.server_port = getenv("SERVER_PORT");
 	ctx.env.http_cookie = getenv("HTTP_COOKIE");
 	ctx.env.http_referer = getenv("HTTP_REFERER");
+	ctx.env.content_type = getenv("CONTENT_TYPE");
+	ctx.env.remote_addr = getenv("REMOTE_ADDR");
 	ctx.env.content_length = getenv("CONTENT_LENGTH") ? strtoul(getenv("CONTENT_LENGTH"), NULL, 10) : 0;
 	ctx.env.authenticated = 0;
 	ctx.page.mimetype = "text/html";
@@ -712,6 +729,33 @@ static inline void authenticate_cookie(void)
 	ctx.env.authenticated = cgit_close_filter(ctx.cfg.auth_filter);
 }
 
+static int is_personalised_page(void)
+{
+	static const char *const pages[] = {
+		"signin", "register", "signout", "account", "orgs", "org", "comments",
+	};
+	size_t i;
+
+	if (!ctx.qry.page)
+		return 0;
+	for (i = 0; i < ARRAY_SIZE(pages); i++)
+		if (!strcmp(ctx.qry.page, pages[i]))
+			return 1;
+	return 0;
+}
+
+static void prepare_account(void)
+{
+	int has_session_cookie = cgit_account_session_cookie_present();
+
+	if (has_session_cookie)
+		cgit_account_load();
+	if (has_session_cookie || cgit_request_is_post() || is_personalised_page()) {
+		ctx.page.personalised = 1;
+		ctx.cfg.cache_size = 0;
+	}
+}
+
 static void process_request(void)
 {
 	struct cgit_cmd *cmd;
@@ -954,6 +998,29 @@ out:
 	strbuf_release(&cached_rc);
 }
 
+static struct {
+	const char *email;
+	int is_site_admin;
+} site_admin_change;
+
+static NORETURN void apply_site_admin_change(void)
+{
+	int result;
+
+	if (ctx.env.request_method) {
+		fprintf(stderr, "[cgit] Admin changes are only allowed from the command line\n");
+		exit(1);
+	}
+	result = cgit_account_set_site_admin(site_admin_change.email,
+					     site_admin_change.is_site_admin);
+	if (result > 0)
+		fprintf(stderr, "No account uses %s\n", site_admin_change.email);
+	else if (!result)
+		printf("%s is %s a site admin\n", site_admin_change.email,
+		       site_admin_change.is_site_admin ? "now" : "no longer");
+	exit(result ? 1 : 0);
+}
+
 static void cgit_parse_args(int argc, const char **argv)
 {
 	int i;
@@ -996,6 +1063,12 @@ static void cgit_parse_args(int argc, const char **argv)
 			ctx.qry.has_oid = 1;
 		} else if (skip_prefix(argv[i], "--ofs=", &arg)) {
 			ctx.qry.ofs = atoi(arg);
+		} else if (skip_prefix(argv[i], "--grant-admin=", &arg)) {
+			site_admin_change.email = arg;
+			site_admin_change.is_site_admin = 1;
+		} else if (skip_prefix(argv[i], "--revoke-admin=", &arg)) {
+			site_admin_change.email = arg;
+			site_admin_change.is_site_admin = 0;
 		} else if (skip_prefix(argv[i], "--scan-tree=", &arg) ||
 		           skip_prefix(argv[i], "--scan-path=", &arg)) {
 			/*
@@ -1067,6 +1140,8 @@ int cmd_main(int argc, const char **argv)
 
 	cgit_parse_args(argc, argv);
 	parse_configfile(expand_macros(ctx.env.cgit_config), config_cb);
+	if (site_admin_change.email)
+		apply_site_admin_change();
 	ctx.repo = NULL;
 	http_parse_querystring(ctx.qry.raw, querystring_cb);
 
@@ -1100,6 +1175,8 @@ int cmd_main(int argc, const char **argv)
 	 * if the supplied cookie is valid. All cookies are valid if there is no
 	 * auth_filter. If there is an auth_filter, the filter decides. */
 	authenticate_cookie();
+	if (ctx.cfg.account_db)
+		prepare_account();
 
 	ttl = calc_ttl();
 	if (ttl < 0)
